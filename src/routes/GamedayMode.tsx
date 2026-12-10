@@ -1,10 +1,17 @@
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, CheckCircle, RotateCcw, Users, Activity, ChevronRight, Cross, Ambulance } from 'lucide-react'
-import type { Player, Shift, Segment } from '../types'
-import { db } from '../db/schema'
-import { advanceShift, uncompleteShift, injurySub } from '../db/repositories/games'
+import { advanceGame, errorMessage, injurySubstitution, uncompleteGame } from '../api/client'
+import {
+  findGame,
+  findTeam,
+  playersForTeam,
+  segmentsForGame,
+  shiftsForGame,
+  splitsForGame,
+  useBootstrap,
+  useInvalidateBootstrap,
+} from '../api/hooks'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
 import Dialog from '../components/ui/dialog'
@@ -12,31 +19,35 @@ import Dialog from '../components/ui/dialog'
 export default function GamedayMode() {
   const { teamId, gameId } = useParams()
   const navigate = useNavigate()
+  const { data, isLoading, error: loadError } = useBootstrap()
+  const invalidate = useInvalidateBootstrap()
 
-  const game = useLiveQuery(() => gameId ? db.games.get(gameId) : undefined, [gameId])
-  const team = useLiveQuery(() => teamId ? db.teams.get(teamId) : undefined, [teamId])
-  const segments = useLiveQuery(() => {
-    if (!gameId) return Promise.resolve([] as Segment[])
-    return db.segments.where('gameId').equals(gameId).sortBy('number')
-  }, [gameId])
-  const shifts = useLiveQuery(() => {
-    if (!gameId) return Promise.resolve([] as Shift[])
-    return db.shifts.where('gameId').equals(gameId).toArray()
-  }, [gameId])
-  const allPlayers = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Player[])
-    return db.players.where('teamId').equals(teamId).toArray()
-  }, [teamId])
-  const shiftSplits = useLiveQuery(() => db.shiftSplits.toArray())
+  const game = findGame(data, gameId)
+  const team = findTeam(data, teamId)
+  const segments = segmentsForGame(data, gameId)
+  const shifts = shiftsForGame(data, gameId)
+  const allPlayers = playersForTeam(data, teamId)
+  const shiftSplits = splitsForGame(data, gameId)
 
   const [showSubModal, setShowSubModal] = useState(false)
   const [subTarget, setSubTarget] = useState<string | null>(null)
   const [selectedReplacement, setSelectedReplacement] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  if (game === undefined || team === undefined || segments === undefined || shifts === undefined || allPlayers === undefined || shiftSplits === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(loadError)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">Retry</Button>
       </div>
     )
   }
@@ -74,7 +85,7 @@ export default function GamedayMode() {
 
   const onCourt: string[] = currentShift ? (JSON.parse(currentShift.lineupJson) as string[]).sort(byName) : []
   const onCourtSet = new Set(onCourt)
-  const injuredSet = new Set(game!.injuredPlayerIds ?? [])
+  const injuredSet = new Set(game.injuredPlayerIds ?? [])
   const bench = currentShift
     ? game.activePlayerIds.filter(pid => !onCourtSet.has(pid)).sort(byName)
     : []
@@ -90,7 +101,7 @@ export default function GamedayMode() {
 
   function getPlaytimeTotals(): Map<string, number> {
     const pt = new Map<string, number>()
-    for (const shift of shifts!) {
+    for (const shift of shifts) {
       if (shift.status !== 'COMPLETED') continue
       const lineup: string[] = JSON.parse(shift.lineupJson)
       const dur = shift.endMinute - shift.startMinute
@@ -123,20 +134,47 @@ export default function GamedayMode() {
 
   async function handleSubConfirm() {
     if (!subTarget || !selectedReplacement || !currentShift || !gameId) return
-    await injurySub(gameId, currentShift.id, subTarget, selectedReplacement)
-    setShowSubModal(false)
-    setSubTarget(null)
-    setSelectedReplacement(null)
+    setBusy(true)
+    setError('')
+    try {
+      await injurySubstitution(gameId, currentShift.id, subTarget, selectedReplacement)
+      await invalidate()
+      setShowSubModal(false)
+      setSubTarget(null)
+      setSelectedReplacement(null)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function handleCompleteShift() {
     if (!gameId) return
-    await advanceShift(gameId)
+    setBusy(true)
+    setError('')
+    try {
+      await advanceGame(gameId)
+      await invalidate()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function handleUncomplete() {
     if (!gameId) return
-    await uncompleteShift(gameId)
+    setBusy(true)
+    setError('')
+    try {
+      await uncompleteGame(gameId)
+      await invalidate()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -150,6 +188,8 @@ export default function GamedayMode() {
         <p className="mt-1 text-sm text-slate-500">{team.name} · Gameday Mode</p>
       </header>
 
+      {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
+
       {allDone ? (
         <Card className="py-12 text-center">
           <CheckCircle className="mx-auto mb-3 h-12 w-12 text-green-500" />
@@ -157,7 +197,7 @@ export default function GamedayMode() {
           <p className="mt-1 text-sm text-slate-500">All shifts across all segments have been completed.</p>
           <div className="mt-6 flex justify-center gap-3">
             {hasCompletedShifts && (
-              <Button onClick={handleUncomplete}>
+              <Button onClick={handleUncomplete} disabled={busy}>
                 <RotateCcw className="mr-1.5 h-4 w-4" />
                 Undo Last Shift
               </Button>
@@ -187,7 +227,6 @@ export default function GamedayMode() {
             </span>
           </div>
 
-          {/* Shift Timeline — moved above bench */}
           <div className="mb-4 space-y-1.5">
             {segmentShifts.map((shift, i) => {
               const lineup: string[] = JSON.parse(shift.lineupJson)
@@ -242,9 +281,8 @@ export default function GamedayMode() {
             })}
           </div>
 
-          {/* Emergency Sub + Edit Roster buttons */}
           <div className="mb-4 flex gap-2">
-            <Button variant="secondary" className="flex-1" onClick={openSubModal}>
+            <Button variant="secondary" className="flex-1" onClick={openSubModal} disabled={busy}>
               <Ambulance className="mr-1.5 h-4 w-4" />
               Emergency Sub
             </Button>
@@ -259,7 +297,6 @@ export default function GamedayMode() {
             </Button>
           </div>
 
-          {/* Bench */}
           <Card className="mb-4">
             <h3 className="mb-3 text-sm font-semibold text-slate-700">Bench</h3>
             {bench.length === 0 ? (
@@ -278,7 +315,6 @@ export default function GamedayMode() {
             )}
           </Card>
 
-          {/* Injured section */}
           {injuredPlayers.length > 0 && (
             <Card className="mb-4 border-red-200 bg-red-50">
               <h3 className="mb-3 text-sm font-semibold text-red-700">Injured</h3>
@@ -296,14 +332,13 @@ export default function GamedayMode() {
             </Card>
           )}
 
-          {/* Action buttons */}
           <div className="mt-2 flex flex-col gap-3">
-            <Button onClick={handleCompleteShift} size="lg" className="w-full">
+            <Button onClick={handleCompleteShift} size="lg" className="w-full" disabled={busy}>
               <CheckCircle className="mr-1.5 h-5 w-5" />
               Complete Shift {completedShiftCount + 1}
             </Button>
             {hasCompletedShifts && (
-              <Button variant="secondary" onClick={handleUncomplete} className="w-full">
+              <Button variant="secondary" onClick={handleUncomplete} className="w-full" disabled={busy}>
                 <RotateCcw className="mr-1.5 h-4 w-4" />
                 Un-complete Last Shift
               </Button>
@@ -327,20 +362,18 @@ export default function GamedayMode() {
         </Card>
       )}
 
-      {/* Emergency Sub Modal */}
       <Dialog
         open={showSubModal}
-        onClose={() => { setShowSubModal(false); setSubTarget(null); setSelectedReplacement(null) }}
+        onClose={() => { setShowSubModal(false); setSubTarget(null); setSelectedReplacement(null); setError('') }}
         title="Emergency Substitution"
         actions={
           <>
-            <Button variant="secondary" onClick={() => { setShowSubModal(false); setSubTarget(null); setSelectedReplacement(null) }}>Cancel</Button>
-            <Button onClick={handleSubConfirm} disabled={!subTarget || !selectedReplacement}>Confirm Sub</Button>
+            <Button variant="secondary" onClick={() => { setShowSubModal(false); setSubTarget(null); setSelectedReplacement(null); setError('') }}>Cancel</Button>
+            <Button onClick={handleSubConfirm} disabled={!subTarget || !selectedReplacement || busy}>Confirm Sub</Button>
           </>
         }
       >
         <div className="space-y-5">
-          {/* On Court — pick player to sub out */}
           <div>
             <h4 className="mb-2 text-sm font-medium text-slate-700">Sub Out</h4>
             <div className="space-y-1.5">
@@ -368,7 +401,6 @@ export default function GamedayMode() {
             </div>
           </div>
 
-          {/* Replacement — pick who comes in */}
           <div>
             <h4 className="mb-2 text-sm font-medium text-slate-700">Replacement</h4>
             {subCandidates.length === 0 ? (

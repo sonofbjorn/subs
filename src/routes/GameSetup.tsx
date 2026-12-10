@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, Clock, AlertTriangle } from 'lucide-react'
-import type { GameStructure, Player } from '../types'
-import { db } from '../db/schema'
+import type { GameStructure } from '@subs/shared'
+import { errorMessage } from '../api/client'
+import { findTeam, playersForTeam, useBootstrap } from '../api/hooks'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
 import Input from '../components/ui/input'
@@ -11,12 +11,10 @@ import Input from '../components/ui/input'
 export default function GameSetup() {
   const { teamId } = useParams()
   const navigate = useNavigate()
+  const { data, isLoading, error } = useBootstrap()
 
-  const team = useLiveQuery(() => teamId ? db.teams.get(teamId) : undefined, [teamId])
-  const allPlayers = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Player[])
-    return db.players.where('teamId').equals(teamId).toArray()
-  }, [teamId])
+  const team = findTeam(data, teamId)
+  const allPlayers = playersForTeam(data, teamId)
 
   const defaultName = new Date().toLocaleString(undefined, {
     month: 'short', day: 'numeric', year: 'numeric',
@@ -29,10 +27,19 @@ export default function GameSetup() {
   const [interval, setInterval] = useState(5)
   const [maxConsecutive, setMaxConsecutive] = useState(2)
 
-  if (team === undefined || allPlayers === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(error)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">Retry</Button>
       </div>
     )
   }
@@ -54,6 +61,7 @@ export default function GameSetup() {
   const totalMinutes = duration * segmentCount
   const shiftsPerSegment = Math.floor(duration / interval)
   const showWarning = duration % interval !== 0
+  const invalidConfig = interval > duration
 
   function handleNext() {
     navigate(`/teams/${teamId}/game-setup/select`, {
@@ -179,7 +187,13 @@ export default function GameSetup() {
               Need at least 5 active players. Add more to your roster first.
             </p>
           )}
-          {showWarning && (
+          {invalidConfig && (
+            <p className="flex items-center gap-1.5 text-sm text-red-500">
+              <AlertTriangle className="h-4 w-4" />
+              Substitution interval cannot exceed the segment duration.
+            </p>
+          )}
+          {!invalidConfig && showWarning && (
             <p className="flex items-center gap-1.5 text-sm text-amber-600">
               <Clock className="h-4 w-4" />
               Shifts don't divide evenly into game length — last shift may be shorter
@@ -187,7 +201,7 @@ export default function GameSetup() {
           )}
         </Card>
 
-        <Button onClick={handleNext} size="lg" className="w-full" disabled={notEnoughPlayers}>
+        <Button onClick={handleNext} size="lg" className="w-full" disabled={notEnoughPlayers || invalidConfig}>
           Select Active Players
         </Button>
       </div>

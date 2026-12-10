@@ -1,0 +1,21 @@
+{
+  "name": "@subs/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "func start",
+    "build": "node build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.7.0",
+    "mssql": "^11.0.1"
+  },
+  "devDependencies": {
+    "@types/mssql": "^9.1.5",
+    "esbuild": "^0.24.2",
+    "vitest": "^4.1.6"
+  }
+}

@@ -1,10 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react'
-import type { Player, GameStructure, Game } from '../types'
-import { db } from '../db/schema'
-import { createGame, updateActiveRoster } from '../db/repositories/games'
+import type { GameStructure } from '@subs/shared'
+import { createGame, errorMessage, updateActiveRoster } from '../api/client'
+import { findGame, findTeam, playersForTeam, useBootstrap, useInvalidateBootstrap } from '../api/hooks'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
 
@@ -27,32 +26,21 @@ export default function ActivePlayerSelect() {
   const navigate = useNavigate()
   const location = useLocation()
   const state = location.state as PageState | null
+  const { data, isLoading, error: loadError } = useBootstrap()
+  const invalidate = useInvalidateBootstrap()
 
-  const team = useLiveQuery(() => teamId ? db.teams.get(teamId) : undefined, [teamId])
-  const allPlayers = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Player[])
-    return db.players.where('teamId').equals(teamId).toArray()
-  }, [teamId])
+  const team = findTeam(data, teamId)
+  const allPlayers = playersForTeam(data, teamId)
 
   const isEdit = state !== null && 'editGameId' in state
   const gameId = isEdit ? (state as EditLocationState).editGameId : null
+  const existingGame = findGame(data, gameId ?? undefined)
 
-  const existingGame = useLiveQuery(() => {
-    if (!gameId) return Promise.resolve(undefined as Game | undefined)
-    return db.games.get(gameId)
-  }, [gameId])
-
-  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null)
+  const selectionKey = isEdit ? `edit:${gameId}` : `new:${teamId}`
+  const [selection, setSelection] = useState<{ key: string; ids: Set<string> } | null>(null)
   const [showArchived, setShowArchived] = useState(false)
-
-  useEffect(() => {
-    if (selectedIds !== null) return
-    if (isEdit && existingGame) {
-      setSelectedIds(new Set(existingGame.activePlayerIds))
-    } else if (!isEdit && state) {
-      setSelectedIds(new Set())
-    }
-  }, [selectedIds, isEdit, existingGame, state])
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   if (!state) {
     return (
@@ -63,10 +51,19 @@ export default function ActivePlayerSelect() {
     )
   }
 
-  if (team === undefined || allPlayers === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(loadError)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">Retry</Button>
       </div>
     )
   }
@@ -80,59 +77,85 @@ export default function ActivePlayerSelect() {
     )
   }
 
-  if (selectedIds === null) {
+  if (isEdit && !existingGame) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-slate-500">Loading...</p>
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">Game not found.</p>
+        <Button variant="ghost" onClick={() => navigate(`/teams/${teamId}`)} className="mt-2">Back to Roster</Button>
       </div>
     )
   }
 
-  const ids = selectedIds
+  const isDraftEdit = isEdit && existingGame?.status === 'DRAFT'
+  const defaultIds = isEdit && existingGame ? new Set(existingGame.activePlayerIds) : new Set<string>()
+  const ids = selection?.key === selectionKey ? selection.ids : defaultIds
   const sorted = [...allPlayers].sort((a, b) => a.name.localeCompare(b.name))
   const activePlayers = sorted.filter(p => !p.isArchived)
   const archivedPlayers = sorted.filter(p => p.isArchived)
 
   function togglePlayer(id: string) {
-    setSelectedIds(prev => {
-      const next = new Set(prev ?? ids)
+    setSelection(prev => {
+      const next = new Set(prev?.key === selectionKey ? prev.ids : ids)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      return next
+      return { key: selectionKey, ids: next }
     })
   }
 
   function selectAll() {
-    setSelectedIds(new Set(activePlayers.map(p => p.id)))
+    setSelection({ key: selectionKey, ids: new Set(activePlayers.map(p => p.id)) })
   }
 
   function deselectAll() {
-    setSelectedIds(new Set())
+    setSelection({ key: selectionKey, ids: new Set() })
   }
 
   async function handleCreate() {
     if (!teamId || ids.size < 5) return
     const config = state as SetupLocationState
-    const newGameId = await createGame({
-      teamId,
-      name: config.gameName,
-      activePlayerIds: Array.from(ids),
-      structure: config.structure,
-      durationMinutes: config.duration,
-      substitutionIntervalMinutes: config.interval,
-      maxConsecutiveShifts: config.maxConsecutive,
-    })
-    navigate(`/teams/${teamId}/lineup/${newGameId}`)
+    setSaving(true)
+    setError('')
+    try {
+      const result = await createGame(teamId, {
+        name: config.gameName,
+        activePlayerIds: Array.from(ids),
+        structure: config.structure,
+        durationMinutes: config.duration,
+        substitutionIntervalMinutes: config.interval,
+        maxConsecutiveShifts: config.maxConsecutive,
+      })
+      await invalidate()
+      navigate(`/teams/${teamId}/lineup/${result.game.id}`)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleSaveEdit() {
     if (!gameId || ids.size < 5) return
-    await updateActiveRoster(gameId, Array.from(ids))
-    navigate(`/teams/${teamId}/gameday/${gameId}`)
+    setSaving(true)
+    setError('')
+    try {
+      await updateActiveRoster(gameId, { activePlayerIds: Array.from(ids) })
+      await invalidate()
+      navigate(
+        isDraftEdit
+          ? `/teams/${teamId}/lineup/${gameId}`
+          : `/teams/${teamId}/gameday/${gameId}`,
+      )
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setSaving(false)
+    }
   }
 
   function handleBack() {
-    if (isEdit) {
+    if (isDraftEdit) {
+      navigate(`/teams/${teamId}/lineup/${gameId}`)
+    } else if (isEdit) {
       navigate(`/teams/${teamId}/gameday/${gameId}`)
     } else {
       navigate(`/teams/${teamId}/game-setup`)
@@ -140,7 +163,7 @@ export default function ActivePlayerSelect() {
   }
 
   const config = state as SetupLocationState
-  const title = isEdit ? 'Edit Gameday Roster' : 'Active Players'
+  const title = isDraftEdit ? 'Edit Draft Roster' : isEdit ? 'Edit Gameday Roster' : 'Active Players'
   const subtitle = isEdit ? `${team.name}` : `${team.name} · ${config.gameName ?? ''}`
 
   return (
@@ -148,7 +171,7 @@ export default function ActivePlayerSelect() {
       <header className="mb-8">
         <Button variant="ghost" size="sm" onClick={handleBack} className="mb-2 -ml-2">
           <ArrowLeft className="mr-1 h-4 w-4" />
-          {isEdit ? 'Gameday' : 'Game Setup'}
+          {isDraftEdit ? 'Gameplan' : isEdit ? 'Gameday' : 'Game Setup'}
         </Button>
         <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
         <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
@@ -245,11 +268,13 @@ export default function ActivePlayerSelect() {
         </section>
       )}
 
+      {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
+
       <div className="mt-8">
         <Button
           size="lg"
           className="w-full"
-          disabled={ids.size < 5}
+          disabled={ids.size < 5 || saving}
           onClick={isEdit ? handleSaveEdit : handleCreate}
         >
           {ids.size < 5
