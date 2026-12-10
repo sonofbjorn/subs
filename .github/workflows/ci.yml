@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check client
+        run: npx tsc -b
+
+      - name: Type-check API
+        run: npx tsc -p api/tsconfig.json
+
+      - name: Client and shared tests
+        run: npm test
+
+      - name: API tests
+        run: npm run test:api
+
+      - name: Build client
+        run: npm run build
+
+      - name: Bundle API
+        run: npm run build:api
+
+      - name: Upload client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ github.sha }}
+          path: dist
+          retention-days: 7
+
+      - name: Upload API artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-${{ github.sha }}
+          path: api/deploy
+          retention-days: 7
+
+  infrastructure:
+    name: Compile Bicep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile infrastructure
+        uses: azure/CLI@v2
+        with:
+          inlineScript: az bicep build --file infra/main.bicep --stdout > /dev/null

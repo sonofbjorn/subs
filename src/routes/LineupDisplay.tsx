@@ -1,12 +1,19 @@
 import { useState, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, Shuffle, Play, Pencil, AlertTriangle, CheckCircle2 } from 'lucide-react'
-import type { Player, Position, Shift, Segment } from '../types'
-import { db } from '../db/schema'
-import { startGame, recalculateLineups } from '../db/repositories/games'
-import { slotMismatches, resolveToTemplate } from '../algorithm/positions'
-import { gamePlaytime } from '../algorithm/playtime'
+import type { Position } from '@subs/shared'
+import { gamePlaytime, resolveToTemplate, slotMismatches } from '@subs/shared'
+import { errorMessage, reshuffleGame, startGame } from '../api/client'
+import {
+  findGame,
+  findTeam,
+  playersForTeam,
+  segmentsForGame,
+  shiftsForGame,
+  splitsForGame,
+  useBootstrap,
+  useInvalidateBootstrap,
+} from '../api/hooks'
 import PlaytimeSummary from '../components/PlaytimeSummary'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
@@ -14,29 +21,22 @@ import Card from '../components/ui/card'
 export default function LineupDisplay() {
   const { teamId, gameId } = useParams()
   const navigate = useNavigate()
+  const { data, isLoading, error: loadError } = useBootstrap()
+  const invalidate = useInvalidateBootstrap()
 
-  const game = useLiveQuery(() => gameId ? db.games.get(gameId) : undefined, [gameId])
-  const team = useLiveQuery(() => teamId ? db.teams.get(teamId) : undefined, [teamId])
-  const segments = useLiveQuery(() => {
-    if (!gameId) return Promise.resolve([] as Segment[])
-    return db.segments.where('gameId').equals(gameId).sortBy('number')
-  }, [gameId])
-  const shifts = useLiveQuery(() => {
-    if (!gameId) return Promise.resolve([] as Shift[])
-    return db.shifts.where('gameId').equals(gameId).toArray()
-  }, [gameId])
-  const allPlayers = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Player[])
-    return db.players.where('teamId').equals(teamId).toArray()
-  }, [teamId])
-  // `shiftSplits` has no `gameId` index, so this is a table scan narrowed in JS. One
-  // scan for the whole game, not one per shift.
-  const allSplits = useLiveQuery(() => db.shiftSplits.toArray(), [])
+  const game = findGame(data, gameId)
+  const team = findTeam(data, teamId)
+  const segments = segmentsForGame(data, gameId)
+  const shifts = shiftsForGame(data, gameId)
+  const allPlayers = playersForTeam(data, teamId)
+  const allSplits = splitsForGame(data, gameId)
 
   const [selectedSegment, setSelectedSegment] = useState(0)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const positions = useMemo(
-    () => new Map((allPlayers ?? []).map(p => [p.id, p.position as Position | undefined])),
+    () => new Map(allPlayers.map(p => [p.id, p.position as Position | undefined])),
     [allPlayers],
   )
 
@@ -44,7 +44,7 @@ export default function LineupDisplay() {
   // has no template, which is the only case where the number is meaningless.
   const compliance = useMemo(() => {
     const t = game?.lineupTemplate
-    if (!t || !shifts) return null
+    if (!t) return null
     let matching = 0
     for (const s of shifts) {
       const resolved = resolveToTemplate(JSON.parse(s.lineupJson), t, positions)
@@ -53,10 +53,19 @@ export default function LineupDisplay() {
     return { matching, total: shifts.length }
   }, [game?.lineupTemplate, shifts, positions])
 
-  if (game === undefined || team === undefined || segments === undefined || shifts === undefined || allPlayers === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(loadError)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">Retry</Button>
       </div>
     )
   }
@@ -95,13 +104,31 @@ export default function LineupDisplay() {
 
   async function handleStartGame() {
     if (!gameId || !teamId) return
-    await startGame(gameId)
-    navigate(`/teams/${teamId}/gameday/${gameId}`)
+    setBusy(true)
+    setError('')
+    try {
+      await startGame(gameId)
+      await invalidate()
+      navigate(`/teams/${teamId}/gameday/${gameId}`)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function handleReshuffle() {
     if (!gameId) return
-    await recalculateLineups(gameId)
+    setBusy(true)
+    setError('')
+    try {
+      await reshuffleGame(gameId)
+      await invalidate()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -274,20 +301,22 @@ export default function LineupDisplay() {
         </Card>
       )}
 
+      {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
+
       <div className="mt-8 flex flex-col gap-3">
         {game.status === 'DRAFT' && (
           <>
-            <Button variant="secondary" onClick={handleReshuffle} className="w-full">
+            <Button variant="secondary" onClick={handleReshuffle} className="w-full" disabled={busy}>
               <Shuffle className="mr-1.5 h-4 w-4" />
               Re-shuffle
             </Button>
             <Button variant="secondary" onClick={() => navigate(`/teams/${teamId}/game-setup/select`, {
-              state: { editGameId: gameId },
+              state: { editGameId: game.id },
             })} className="w-full">
               <Pencil className="mr-1.5 h-4 w-4" />
               Edit Gameday Roster
             </Button>
-            <Button onClick={handleStartGame} size="lg" className="w-full">
+            <Button onClick={handleStartGame} size="lg" className="w-full" disabled={busy}>
               <Play className="mr-1.5 h-4 w-4" />
               Start Game
             </Button>

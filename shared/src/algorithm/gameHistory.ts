@@ -11,9 +11,12 @@ import type { Game, Segment } from '../types'
  * A game written before these fields existed resolves to `createdAt`, and that is honest:
  * the real play time is unrecoverable, and backfilling `completedAt = createdAt` would be
  * a fabrication stored in a durable field, indistinguishable from a real stamp later.
+ *
+ * Dates cross the wire as ISO strings (see `ISODateString`), so this converts back to a
+ * `Date` for callers that format or compare it.
  */
 export function effectiveGameDate(game: Pick<Game, 'completedAt' | 'startedAt' | 'createdAt'>): Date {
-  return game.completedAt ?? game.startedAt ?? game.createdAt
+  return new Date(game.completedAt ?? game.startedAt ?? game.createdAt)
 }
 
 /** Newest first. Ties break on `createdAt`, then id, so the order is total and stable. */
@@ -23,7 +26,7 @@ export function sortByEffectiveDate<T extends Pick<Game, 'id' | 'completedAt' | 
   return [...games].sort((a, b) => {
     const diff = effectiveGameDate(b).getTime() - effectiveGameDate(a).getTime()
     if (diff !== 0) return diff
-    const byCreated = b.createdAt.getTime() - a.createdAt.getTime()
+    const byCreated = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     if (byCreated !== 0) return byCreated
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })

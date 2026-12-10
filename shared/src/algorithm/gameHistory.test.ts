@@ -5,7 +5,19 @@ import type { Game, Segment } from '../types'
 
 const at = (iso: string) => new Date(iso)
 
-function game(partial: Partial<Game> & { id: string; createdAt: Date }): Game {
+type GameInput = Partial<Omit<Game, 'id' | 'createdAt' | 'startedAt' | 'completedAt'>> & {
+  id: string
+  createdAt: Date
+  startedAt?: Date
+  completedAt?: Date
+}
+
+/**
+ * Builds a `Game` from `Date`s, converting to the ISO strings the wire type uses.
+ * Kept as dates at the call sites so the assertions stay readable.
+ */
+function game(partial: GameInput): Game {
+  const { createdAt, startedAt, completedAt, ...rest } = partial
   return {
     teamId: 't1',
     name: partial.id,
@@ -16,7 +28,10 @@ function game(partial: Partial<Game> & { id: string; createdAt: Date }): Game {
     substitutionIntervalMinutes: 5,
     maxConsecutiveShifts: 2,
     status: 'DRAFT',
-    ...partial,
+    ...rest,
+    createdAt: createdAt.toISOString(),
+    startedAt: startedAt?.toISOString(),
+    completedAt: completedAt?.toISOString(),
   }
 }
 
@@ -52,7 +67,7 @@ describe('effectiveGameDate', () => {
     const legacy = game({ id: 'a', createdAt: at('2026-01-05T18:00:00') })
     expect(legacy.completedAt).toBeUndefined()
     expect(legacy.startedAt).toBeUndefined()
-    expect(effectiveGameDate(legacy)).toEqual(legacy.createdAt)
+    expect(effectiveGameDate(legacy)).toEqual(at('2026-01-05T18:00:00'))
   })
 })
 

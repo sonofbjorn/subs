@@ -22,10 +22,18 @@ export interface PlaytimeSplit {
   minute: number
   playerOutId: string
   playerInId: string
+  /**
+   * Which shift this split belongs to. Optional for callers that already pass only
+   * one shift's splits; `gamePlaytime` uses it to scope a whole-game array, because
+   * `minute` is a position within its segment and two segments both start at 0.
+   */
+  shiftId?: string
 }
 
 /** The subset of `Shift` needed to total a whole game's playtime. */
 export interface PlaytimeGameShift {
+  /** Present on a real `Shift`; lets `gamePlaytime` scope the splits per shift. */
+  id?: string
   startMinute: number
   endMinute: number
   lineupJson: string
@@ -133,8 +141,14 @@ export function gamePlaytime(
   let totalMinutes = 0
   for (const shift of shifts) {
     totalMinutes += shift.endMinute - shift.startMinute
+    // Scope splits to this shift when the caller handed us a whole game's worth.
+    // Without this, a split at minute 3 of Q1 would also be applied at minute 3 of
+    // Q3, because a split's `minute` is a position inside its own segment.
+    const shiftSplits = shift.id === undefined
+      ? splits
+      : splits.filter(split => split.shiftId === undefined || split.shiftId === shift.id)
     const lineup: string[] = JSON.parse(shift.lineupJson)
-    for (const [pid, mins] of shiftPlaytime(shift.startMinute, shift.endMinute, lineup, splits)) {
+    for (const [pid, mins] of shiftPlaytime(shift.startMinute, shift.endMinute, lineup, shiftSplits)) {
       playtime.set(pid, (playtime.get(pid) ?? 0) + mins)
       // A player who was subbed in and straight back out logged no time, so they were not
       // in that shift for any purpose the summary reports.

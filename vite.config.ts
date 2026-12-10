@@ -6,6 +6,12 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:7071',
+        changeOrigin: true,
+      },
+    },
     headers: {
       'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       'X-Frame-Options': 'DENY',
@@ -31,11 +37,14 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // API responses are always fetched from the network; the service worker
+        // must never serve a stale roster or score.
+        navigateFallbackDenylist: [/^\/api\//],
+        runtimeCaching: [],
       },
     }),
   ],
   test: {
-    include: ['src/**/*.test.ts'],
-    setupFiles: ['./src/test/setup.ts'],
+    include: ['src/**/*.test.ts', 'shared/**/*.test.ts'],
   },
 })

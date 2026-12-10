@@ -1,0 +1,152 @@
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Deploy run ID whose retained artifacts should be restored'
+        required: true
+      environment:
+        description: 'Target environment'
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+concurrency:
+  group: deploy-refs/heads/main
+  cancel-in-progress: false
+
+env:
+  AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+
+jobs:
+  resolve:
+    name: Resolve artifacts
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      functionAppName: ${{ steps.lookup.outputs.functionAppName }}
+      staticWebAppName: ${{ steps.lookup.outputs.staticWebAppName }}
+      staticWebAppHostName: ${{ steps.lookup.outputs.staticWebAppHostName }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Read deployment outputs
+        id: lookup
+        shell: bash
+        run: |
+          set -euo pipefail
+          deployment=$(az deployment group list \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --query "[?properties.provisioningState=='Succeeded'] | sort_by(@, &properties.timestamp)[-1].name" \
+            -o tsv)
+          if [ -z "$deployment" ]; then
+            echo "No successful deployment found in resource group"
+            exit 1
+          fi
+          echo "Using deployment: $deployment"
+          az deployment group show \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --name "$deployment" \
+            --query properties.outputs -o json > outputs.json
+          function_name=$(jq -r '.functionAppName.value' outputs.json)
+          swa_name=$(jq -r '.staticWebAppName.value' outputs.json)
+          swa_host=$(jq -r '.staticWebAppHostName.value' outputs.json)
+          echo "functionAppName=$function_name" >> "$GITHUB_OUTPUT"
+          echo "staticWebAppName=$swa_name" >> "$GITHUB_OUTPUT"
+          echo "staticWebAppHostName=$swa_host" >> "$GITHUB_OUTPUT"
+
+  rollback-api:
+    name: Restore API
+    runs-on: ubuntu-latest
+    needs: resolve
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: api-${{ inputs.run_id }}
+          path: api/deploy
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install production dependencies
+        working-directory: api/deploy
+        run: npm install --omit=dev --no-audit --no-fund
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Redeploy previous API artifact
+        uses: azure/functions-action@v1
+        with:
+          app-name: ${{ needs.resolve.outputs.functionAppName }}
+          package: api/deploy
+          sku: flexconsumption
+
+  rollback-spa:
+    name: Restore SPA
+    runs-on: ubuntu-latest
+    needs: [resolve, rollback-api]
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-${{ inputs.run_id }}
+          path: dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Fetch Static Web App deployment token
+        id: swa-token
+        shell: bash
+        run: |
+          set -euo pipefail
+          token=$(az staticwebapp secrets list \
+            --name "${{ needs.resolve.outputs.staticWebAppName }}" \
+            --resource-group "${{ env.AZURE_RESOURCE_GROUP }}" \
+            --query properties.apiKey -o tsv)
+          echo "::add-mask::$token"
+          echo "SWA_TOKEN=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Redeploy previous client artifact
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.swa-token.outputs.SWA_TOKEN }}
+          action: upload
+          app_location: dist
+          output_location: ''
+          skip_app_build: true
+
+  verify:
+    name: Verify rollback
+    runs-on: ubuntu-latest
+    needs: [resolve, rollback-spa]
+    steps:
+      - name: Check health
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://${{ needs.resolve.outputs.staticWebAppHostName }}"
+          health=$(curl -sS -f "$base/api/health")
+          echo "health: $health"
+          echo "$health" | grep -q '"status":"ok"'

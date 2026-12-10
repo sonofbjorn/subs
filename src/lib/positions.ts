@@ -1,4 +1,4 @@
-import type { LineupTemplate, Position } from '../types'
+import type { LineupTemplate, Position } from '@subs/shared'
 
 export const ALL_POSITIONS: Position[] = ['G', 'F', 'C']
 

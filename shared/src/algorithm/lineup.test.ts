@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { generateLineups, calculatePlaytime } from './lineup'
+import { generateLineups, generateLineupsForDurations, calculatePlaytime } from './lineup'
 
 function ids(...names: string[]): string[] {
   return names
@@ -240,7 +240,7 @@ describe('mid-game roster changes', () => {
     // Return: 'h' comes back after Q2 shift 1
     const allPlayers = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
 
-    let pt = new Map<string, number>()
+    const pt = new Map<string, number>()
 
     // Phase 1: Q1 (2 shifts) with all 8
     const q1 = generateLineups(allPlayers, 1, 10, 5)
@@ -385,6 +385,58 @@ describe('existingTimelineState', () => {
     }
 
     expect(violations).toBe(0)
+  })
+})
+
+describe('deterministic random source', () => {
+  function seeded(seed: number): () => number {
+    let state = seed >>> 0
+    return () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      return state / 4294967296
+    }
+  }
+
+  function flatten(result: ReturnType<typeof generateLineups>): string[] {
+    return result.flatMap(segment => segment.shifts.map(shift => shift.lineup.join(',')))
+  }
+
+  it('produces identical schedules for the same random sequence', () => {
+    const players = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
+    const first = generateLineups(players, 2, 10, 5, undefined, 2, undefined, undefined, seeded(42))
+    const second = generateLineups(players, 2, 10, 5, undefined, 2, undefined, undefined, seeded(42))
+
+    expect(flatten(first)).toEqual(flatten(second))
+  })
+
+  it('produces different tiebreak order for different seeds', () => {
+    const players = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
+    const first = generateLineups(players, 1, 10, 5, undefined, 2, undefined, undefined, seeded(1))
+    const second = generateLineups(players, 1, 10, 5, undefined, 2, undefined, undefined, seeded(2))
+
+    expect(flatten(first)).not.toEqual(flatten(second))
+  })
+
+  it('generates one lineup per supplied duration', () => {
+    const players = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
+    const lineups = generateLineupsForDurations(players, [4, 5, 6], undefined, 2, undefined, seeded(7))
+
+    expect(lineups).toHaveLength(3)
+    expect(lineups.every(lineup => lineup.length === 5)).toBe(true)
+  })
+
+  it('keeps a player who just played out of the next lineup when rested players exist', () => {
+    const players = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h')
+    const state = new Map<string, { consecutivePlayed: number; lastShiftPlayed: boolean }>()
+    for (const player of players) {
+      state.set(player, { consecutivePlayed: 0, lastShiftPlayed: false })
+    }
+    for (const player of ['a', 'b', 'c', 'd', 'e']) {
+      state.set(player, { consecutivePlayed: 1, lastShiftPlayed: true })
+    }
+
+    const lineups = generateLineupsForDurations(players, [5], new Map(players.map(p => [p, 5])), 2, state, seeded(9))
+    expect(lineups[0]).toEqual(expect.arrayContaining(['f', 'g', 'h']))
   })
 })
 
