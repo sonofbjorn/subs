@@ -7,6 +7,7 @@ import ActivePlayerSelect from './routes/ActivePlayerSelect'
 import LineupDisplay from './routes/LineupDisplay'
 import GamedayMode from './routes/GamedayMode'
 import PwaInstallPrompt from './components/ui/PwaInstallPrompt'
+import OfflineBanner from './components/ui/OfflineBanner'
 
 const base = import.meta.env.BASE_URL
 const basename = base === '/' ? '/' : base.replace(/\/$/, '')
@@ -24,6 +25,7 @@ export default function App() {
         <Route path="/teams/:teamId/gameday/:gameId" element={<GamedayMode />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <OfflineBanner />
       <PwaInstallPrompt />
     </BrowserRouter>
   )

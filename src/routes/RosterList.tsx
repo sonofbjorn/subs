@@ -1,11 +1,9 @@
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Plus, ChevronDown, ChevronRight, ArrowLeft, Archive, RotateCcw, Pencil, Play, History } from 'lucide-react'
-import type { LineupPriority, LineupTemplate, Player, Position } from '../types'
-import { db } from '../db/schema'
-import { addPlayer, updatePlayer, archivePlayer, unarchivePlayer, isDuplicateName } from '../db/repositories/players'
-import { setTeamLineupDefaults } from '../db/repositories/teams'
+import type { LineupPriority, LineupTemplate, Player, Position } from '@subs/shared'
+import { createPlayer, errorMessage, updatePlayer, updateTeam } from '../api/client'
+import { findTeam, playersForTeam, useBootstrap, useInvalidateBootstrap } from '../api/hooks'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
 import Dialog from '../components/ui/dialog'
@@ -16,12 +14,11 @@ import { PRIORITY_LABELS } from '../lib/positions'
 export default function RosterList() {
   const { teamId } = useParams()
   const navigate = useNavigate()
+  const { data, isLoading, error: loadError } = useBootstrap()
+  const invalidate = useInvalidateBootstrap()
 
-  const team = useLiveQuery(() => teamId ? db.teams.get(teamId) : undefined, [teamId])
-  const allPlayers = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Player[])
-    return db.players.where('teamId').equals(teamId).toArray()
-  }, [teamId])
+  const team = findTeam(data, teamId)
+  const allPlayers = playersForTeam(data, teamId)
 
   const [showAdd, setShowAdd] = useState(false)
   const [editTarget, setEditTarget] = useState<{ id: string; name: string; number?: number; position?: Position } | null>(null)
@@ -31,7 +28,7 @@ export default function RosterList() {
   const [error, setError] = useState('')
   const [showArchived, setShowArchived] = useState(false)
 
-  const sorted = (allPlayers ?? []).sort((a, b) => a.name.localeCompare(b.name))
+  const sorted = [...allPlayers].sort((a, b) => a.name.localeCompare(b.name))
   const activePlayers = sorted.filter(p => !p.isArchived)
   const archivedPlayers = sorted.filter(p => p.isArchived)
 
@@ -76,18 +73,36 @@ export default function RosterList() {
       return
     }
 
-    if (editTarget) {
-      const dup = await isDuplicateName(teamId, name, editTarget.id)
-      if (dup) { setError('A player with this name already exists'); return }
-      await updatePlayer(editTarget.id, { name, number, position: formPosition })
-      setEditTarget(null)
-    } else {
-      const dup = await isDuplicateName(teamId, name)
-      if (dup) { setError('A player with this name already exists'); return }
-      await addPlayer(teamId, name, number, formPosition)
-      setShowAdd(false)
+    const dup = allPlayers.some(
+      p => p.id !== editTarget?.id && p.name.trim().toLowerCase() === name.toLowerCase(),
+    )
+    if (dup) {
+      setError('A player with this name already exists')
+      return
     }
-    resetForm()
+
+    try {
+      if (editTarget) {
+        await updatePlayer(editTarget.id, { name, number: number ?? null, position: formPosition ?? null })
+        setEditTarget(null)
+      } else {
+        await createPlayer(teamId, { name, number, position: formPosition })
+        setShowAdd(false)
+      }
+      await invalidate()
+      resetForm()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+
+  async function setArchived(player: Player, isArchived: boolean) {
+    try {
+      await updatePlayer(player.id, { isArchived })
+      await invalidate()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
   }
 
   async function saveTeamDefault(
@@ -95,13 +110,30 @@ export default function RosterList() {
     priority: LineupPriority,
   ) {
     if (!teamId) return
-    await setTeamLineupDefaults(teamId, template, priority)
+    try {
+      await updateTeam(teamId, {
+        defaultLineupTemplate: template ?? null,
+        defaultLineupPriority: priority,
+      })
+      await invalidate()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
   }
 
-  if (team === undefined || allPlayers === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(loadError)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">Retry</Button>
       </div>
     )
   }
@@ -144,6 +176,10 @@ export default function RosterList() {
         </div>
       </header>
 
+      {error && !showAdd && editTarget === null && (
+        <p className="mb-4 text-sm text-red-500">{error}</p>
+      )}
+
       {activePlayers.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 py-16">
           <p className="mb-2 text-sm font-medium text-slate-700">No players yet</p>
@@ -175,7 +211,7 @@ export default function RosterList() {
                   <Pencil className="h-4 w-4" />
                 </button>
                 <button
-                  onClick={async () => { await archivePlayer(player.id) }}
+                  onClick={() => setArchived(player, true)}
                   className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                   title="Archive"
                 >
@@ -217,7 +253,7 @@ export default function RosterList() {
                     <PositionChip position={player.position} className="opacity-70" />
                   </div>
                   <button
-                    onClick={async () => { await unarchivePlayer(player.id) }}
+                    onClick={() => setArchived(player, false)}
                     className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                     title="Restore"
                   >

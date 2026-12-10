@@ -3,24 +3,35 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "workspaces": [
+    "shared",
+    "api"
+  ],
   "scripts": {
     "dev": "vite",
+    "dev:api": "npm --workspace api run dev",
     "build": "tsc -b && vite build",
+    "build:api": "npm --workspace api run build",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:api": "npm --workspace api run test",
+    "db:migrate": "tsx db/migrate.ts",
+    "db:dry-run": "tsx db/migrate.ts --dry-run"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dexie": "^4.4.2",
-    "dexie-react-hooks": "^4.4.0",
     "lucide-react": "^1.14.0",
+    "pdf-parse": "^2.4.5",
+    "pdfjs-dist": "^5.4.296",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.15.0",
-    "tailwind-merge": "^3.6.0"
+    "tailwind-merge": "^3.6.0",
+    "zod": "^3.24.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -32,9 +43,9 @@
     "eslint": "^10.3.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
-    "fake-indexeddb": "^6.2.5",
     "globals": "^17.6.0",
     "tailwindcss": "^4.3.0",
+    "tsx": "^4.19.2",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
     "vite": "^8.0.12",

@@ -1,10 +1,9 @@
 import { useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowLeft, ChevronRight, Plus } from 'lucide-react'
-import type { Game, Segment } from '../types'
-import { db } from '../db/schema'
-import { buildGameHistory, effectiveGameDate } from '../algorithm/gameHistory'
+import type { Game, Segment } from '@subs/shared'
+import { buildGameHistory, effectiveGameDate } from '@subs/shared'
+import { findTeam, useBootstrap } from '../api/hooks'
 import BasketballIcon from '../components/BasketballIcon'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
@@ -41,26 +40,19 @@ function formatGameDate(game: Game): string {
 export default function GameHistory() {
   const { teamId } = useParams()
   const navigate = useNavigate()
+  const { data, isLoading } = useBootstrap()
 
-  const team = useLiveQuery(() => (teamId ? db.teams.get(teamId) : undefined), [teamId])
-  const games = useLiveQuery(() => {
-    if (!teamId) return Promise.resolve([] as Game[])
-    // `teamId` is an index, so this is a range read rather than a table scan.
-    return db.games.where('teamId').equals(teamId).toArray()
-  }, [teamId])
-  const segments = useLiveQuery(async () => {
-    if (!teamId) return [] as Segment[]
-    // `primaryKeys` on an indexed range, so this is a key read rather than a table scan,
-    // and one batched query for the whole page instead of a per-row segment count.
-    // Deliberately self-contained: depending on `games` here would make this query's
-    // dependency a fresh array on every resolve of the other one.
-    const ids = await db.games.where('teamId').equals(teamId).primaryKeys()
-    if (ids.length === 0) return [] as Segment[]
-    return db.segments.where('gameId').anyOf(ids).toArray()
-  }, [teamId])
+  const team = findTeam(data, teamId)
+  const games = useMemo(
+    () => (data?.games ?? []).filter(game => game.teamId === teamId),
+    [data, teamId],
+  )
+  const segments = useMemo(() => {
+    const gameIds = new Set(games.map(game => game.id))
+    return (data?.segments ?? []).filter(segment => gameIds.has(segment.gameId))
+  }, [data, games])
 
   const rows = useMemo(() => {
-    if (!games || !segments) return []
     const byGame = new Map<string, Segment[]>()
     for (const s of segments) {
       const list = byGame.get(s.gameId)
@@ -70,7 +62,7 @@ export default function GameHistory() {
     return buildGameHistory(games, byGame)
   }, [games, segments])
 
-  if (team === undefined || games === undefined || segments === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react'
-import type { LineupPriority, Position } from '../types'
-import { templateDiagnostics, shouldUseSolver, type TemplateDiagnosis } from '../algorithm/positions'
+import type { LineupPriority, Position } from '@subs/shared'
+import { templateDiagnostics, shouldUseSolver, type TemplateDiagnosis } from '@subs/shared'
 import { PRIORITY_LABELS } from '../lib/positions'
 
 const NAME: Record<Position, string> = { G: 'Guards', F: 'Forwards', C: 'Centers' }
