@@ -6,6 +6,9 @@ a service-principal password.
 
 ## One-time Azure and GitHub bootstrap
 
+For a step-by-step walkthrough with every command, see
+[deployment-setup.md](deployment-setup.md). The summary follows.
+
 There are two environments, `dev` and `production`. Repeat steps 1–5 for each.
 
 | | dev | production |
