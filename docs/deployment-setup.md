@@ -106,17 +106,29 @@ done
 ```
 
 Choose a region. Every resource takes the resource group's location, so the region
-must offer both **Static Web Apps** and **Flex Consumption** Functions. `eastus2`
-and `westus2` both do. To confirm:
+must offer **Static Web Apps**, **Flex Consumption** Functions, and **Azure SQL
+Database** (the SQL private endpoint must share the VNet's region). Static Web
+Apps is limited to `westus2`, `centralus`, `eastus2`, `westeurope`, and
+`eastasia`.
+
+Newer subscriptions can also restrict SQL server provisioning by region. Verify
+SQL works in the region you pick before committing to it:
 
 ```bash
 az functionapp list-flexconsumption-locations -o table
 az provider show -n Microsoft.Web \
   --query "resourceTypes[?resourceType=='staticSites'].locations | [0]"
+
+# Test SQL in a temporary resource group, then delete the server.
+az sql server create -g <temp-rg> -n sqltest-<unique> -l <region> \
+  -u testadmin -p '<strong-password>'
 ```
 
+`centralus` supports the full stack; `westus2` and `eastus2` have blocked new
+SQL servers on some subscriptions.
+
 ```bash
-LOCATION=eastus2   # or your choice
+LOCATION=centralus   # or your choice
 ```
 
 **Check:** `az provider show -n Microsoft.Web --query registrationState -o tsv`
@@ -341,7 +353,7 @@ fix a bad migration with a new, compensating migration. More detail is in
 | `AuthorizationFailed ... roleAssignments/write` | Pipeline can't create role assignments | Add the RBAC Administrator role (4.4) |
 | `MissingSubscriptionRegistration` | Resource provider not registered | Part 3 |
 | `LocationNotAvailableForResourceType` | Region lacks Static Web Apps or Flex Consumption | Recreate the resource group in a supported region (Part 3) |
-| Name already taken (`subs-web-dev`, `subs-kv-dev`, `subs-api-dev`) | These names are unique across all of Azure | Change `namePrefix` in `infra/environments/<env>.bicepparam` |
+| Name already taken (`subs-web-dev`, `subs-kv-dev`, `subs-api-dev`) | These names are unique across all of Azure | Change `namePrefix`, or set `keyVaultName` for the Key Vault, in `infra/environments/<env>.bicepparam` |
 | Key Vault name in use after deleting the resource group | Purge protection keeps a deleted vault's name for 7 days | Wait it out, or change `namePrefix` |
 | `resource-group is empty` | `AZURE_RESOURCE_GROUP` not set on the GitHub environment | 5.3 |
 | `SQL_ADMIN_PASSWORD and MIGRATE_KEY secrets are required` | Secrets missing on that environment | 5.2 |

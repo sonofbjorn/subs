@@ -9,6 +9,9 @@ param environment string
 @description('Short prefix used in every resource name.')
 param namePrefix string = 'subs'
 
+@description('Globally unique Key Vault name. Defaults to <namePrefix>-kv-<environment>.')
+param keyVaultName string = '${namePrefix}-kv-${environment}'
+
 @description('SQL administrator login. Used only to bootstrap the database and stored in Key Vault.')
 param sqlAdminLogin string = 'subsadmin'
 
@@ -32,7 +35,6 @@ param tags object = {
 }
 
 var sqlSecretName = 'sql-connection-string'
-var vaultName = '${namePrefix}-kv-${environment}'
 
 module network './modules/network.bicep' = {
   name: 'network'
@@ -56,7 +58,7 @@ module vault './modules/keyvault.bicep' = {
   name: 'keyvault'
   params: {
     location: location
-    vaultName: vaultName
+    vaultName: keyVaultName
     tags: tags
   }
 }
@@ -64,7 +66,7 @@ module vault './modules/keyvault.bicep' = {
 // The secret's name must be known when the deployment starts, so it cannot come
 // from a module output. Reference the vault by its computed name instead.
 resource vaultRef 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
-  name: vaultName
+  name: keyVaultName
   dependsOn: [vault]
 }
 
