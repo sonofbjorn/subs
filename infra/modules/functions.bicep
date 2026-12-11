@@ -81,14 +81,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           name: 'AzureWebJobsStorage'
           value: 'DefaultEndpointsProtocol=https;AccountName=${storage.name};AccountKey=${listKeys(storage.id, '2023-05-01').keys[0].value};EndpointSuffix=${az.environment().suffixes.storage}'
         }
-        // Flex Consumption rejects the legacy runtime settings
+        // Flex Consumption rejects the legacy runtime and build settings
         // (FUNCTIONS_EXTENSION_VERSION, FUNCTIONS_WORKER_RUNTIME,
-        // WEBSITE_NODE_DEFAULT_VERSION); the runtime is configured through
-        // functionAppConfig.runtime below.
-        {
-          name: 'SCM_DO_BUILD_DURING_DEPLOYMENT'
-          value: 'false'
-        }
+        // WEBSITE_NODE_DEFAULT_VERSION, SCM_DO_BUILD_DURING_DEPLOYMENT); the
+        // runtime is configured through functionAppConfig.runtime below.
         {
           name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
           value: appInsightsConnectionString
