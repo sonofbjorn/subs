@@ -32,6 +32,7 @@ param tags object = {
 }
 
 var sqlSecretName = 'sql-connection-string'
+var vaultName = '${namePrefix}-kv-${environment}'
 
 module network './modules/network.bicep' = {
   name: 'network'
@@ -55,10 +56,16 @@ module vault './modules/keyvault.bicep' = {
   name: 'keyvault'
   params: {
     location: location
-    namePrefix: namePrefix
-    environment: environment
+    vaultName: vaultName
     tags: tags
   }
+}
+
+// The secret's name must be known when the deployment starts, so it cannot come
+// from a module output. Reference the vault by its computed name instead.
+resource vaultRef 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: vaultName
+  dependsOn: [vault]
 }
 
 module sql './modules/sql.bicep' = {
@@ -76,7 +83,8 @@ module sql './modules/sql.bicep' = {
 }
 
 resource sqlConnectionStringSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  name: '${vault.outputs.vaultName}/${sqlSecretName}'
+  parent: vaultRef
+  name: sqlSecretName
   properties: {
     value: 'Server=tcp:${sql.outputs.serverFqdn},1433;Database=${sql.outputs.databaseName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;TrustServerCertificate=false;Connection Timeout=30;'
   }
