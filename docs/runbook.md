@@ -56,7 +56,7 @@ build ──▶ dev: deploy ──▶ dev: smoke ──▶ production: deploy (a
    1. **Resolve infrastructure** — deploy `infra/main.bicep` if needed (below),
       otherwise reuse the last deployment's outputs.
    2. **Deploy API** — upload `api/deploy` to the Flex Consumption Function App.
-   3. **Apply migrations** — `POST /api/admin/migrate` through the Function hostname.
+   3. **Apply migrations** — `POST /api/migrations/apply` through the Function hostname.
    4. **Deploy SPA** — upload `dist` to the Static Web App.
 3. **smoke** — `GET /api/health` and `GET /api/bootstrap` through the SWA URL.
    On failure it prints the rollback command for that environment.
@@ -119,7 +119,7 @@ subs-dev -n subs-<sha> --query properties.outputs` returns the same values.
 ### Manual migration
 
 ```bash
-curl -fsS -X POST "https://<functionAppHostName>/api/admin/migrate" \
+curl -fsS -X POST "https://<functionAppHostName>/api/migrations/apply" \
   -H "x-migrate-key: $MIGRATE_KEY"
 ```
 

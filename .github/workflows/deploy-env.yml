@@ -83,14 +83,27 @@ jobs:
       - name: Apply migrations through the Function endpoint
         shell: bash
         env:
-          MIGRATE_URL: https://${{ steps.infra.outputs.function-app-host-name }}/api/admin/migrate
+          MIGRATE_URL: https://${{ steps.infra.outputs.function-app-host-name }}/api/migrations/apply
           MIGRATE_KEY: ${{ secrets.MIGRATE_KEY }}
         run: |
           set -euo pipefail
-          status=$(curl -sS -o migrate-response.json -w '%{http_code}' \
-            -X POST "$MIGRATE_URL" \
-            -H "x-migrate-key: $MIGRATE_KEY")
-          cat migrate-response.json
+          # The worker that hosts the freshly deployed package may still be
+          # starting when the deployment step returns, so retry until it answers.
+          attempt=1
+          max_attempts=30
+          status=000
+          while [ "$attempt" -le "$max_attempts" ]; do
+            status=$(curl -sS -o migrate-response.json -w '%{http_code}' \
+              -X POST "$MIGRATE_URL" \
+              -H "x-migrate-key: $MIGRATE_KEY") || status=000
+            cat migrate-response.json
+            echo "migration attempt ${attempt}/${max_attempts}: status ${status}"
+            if [ "$status" = "200" ]; then
+              break
+            fi
+            attempt=$((attempt + 1))
+            sleep 10
+          done
           if [ "$status" != "200" ]; then
             echo "::error::Migration failed with status $status"
             exit 1
