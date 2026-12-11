@@ -1,4 +1,4 @@
-import type { LineupTemplate, Position } from '../types'
+import type { LineupTemplate, Position } from '@subs/shared'
 import { POSITION_TITLES, PRESET_TEMPLATES, nextPosition } from '../lib/positions'
 import { cn } from '../lib/utils'
 

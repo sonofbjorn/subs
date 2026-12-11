@@ -1,0 +1,200 @@
+# API reference
+
+Base URL: `/api` (through the Static Web App) or `http://localhost:7071/api`
+locally.
+
+All responses are JSON. Errors use a consistent shape:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Select at least five active players",
+    "fields": { "activePlayerIds": "Select at least five active players" }
+  }
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| 200 | Success |
+| 201 | Created |
+| 204 | No content (delete) |
+| 400 | Validation or bad request |
+| 401 | Missing/invalid migration key |
+| 404 | Resource not found |
+| 409 | Illegal state transition |
+| 503 | Database or configuration unavailable |
+
+There is no authentication in v1. Every endpoint is anonymous.
+
+## Shared read
+
+### `GET /api/health`
+
+Returns `200 {"status":"ok","database":"ok"}` when SQL is reachable, otherwise
+`503` with an `unavailable` error.
+
+### `GET /api/bootstrap`
+
+Returns the full shared snapshot in one transaction. This is the only read the
+client needs; refresh it after every command.
+
+```json
+{
+  "teams": [],
+  "players": [],
+  "games": [],
+  "segments": [],
+  "shifts": [],
+  "shiftSplits": []
+}
+```
+
+`Segment.status` is `PENDING | IN_PROGRESS | COMPLETED`. `Shift.status` is
+`PENDING | CURRENT | COMPLETED`. `Game.status` is `DRAFT | ACTIVE | COMPLETED`.
+
+## Teams
+
+### `POST /api/teams`
+
+```json
+{ "name": "Wildcats" }
+```
+
+`201` with the created team.
+
+### `PATCH /api/teams/{id}`
+
+```json
+{ "name": "Wildcats U12" }
+```
+
+`200` with the updated team.
+
+### `DELETE /api/teams/{id}`
+
+`204`. Cascades to players, games, segments, shifts, and shift splits.
+
+## Players
+
+### `POST /api/teams/{id}/players`
+
+```json
+{ "name": "Alex Johnson", "number": 23 }
+```
+
+`name` is required (1–100 chars). `number` is optional and must be 0–99.
+`201` with the created player.
+
+### `PATCH /api/players/{id}`
+
+Any subset of:
+
+```json
+{ "name": "Alex J.", "number": null, "isArchived": true }
+```
+
+`number: null` clears the jersey number. At least one field is required.
+`200` with the updated player.
+
+### `DELETE /api/players/{id}`
+
+`204`.
+
+## Games
+
+Game commands all return the full `GameState` for that game:
+
+```json
+{ "game": {}, "segments": [], "shifts": [], "shiftSplits": [] }
+```
+
+### `POST /api/teams/{id}/games`
+
+Creates a game, its segments, and generated shifts in one transaction.
+
+```json
+{
+  "name": "vs. Falcons",
+  "activePlayerIds": ["<uuid>", "<uuid>", "<uuid>", "<uuid>", "<uuid>"],
+  "structure": "QUARTERS",
+  "durationMinutes": 8,
+  "substitutionIntervalMinutes": 4,
+  "maxConsecutiveShifts": 2
+}
+```
+
+- `structure`: `QUARTERS` (4 segments) or `HALVES` (2 segments)
+- `durationMinutes`: 5–30
+- `substitutionIntervalMinutes`: 1–10 and no greater than `durationMinutes`
+- At least five active players from the team roster
+
+`201` with the game state. Status is `DRAFT`.
+
+### `POST /api/games/{id}/reshuffle`
+
+Regenerates shifts for a `DRAFT` game and replaces the previous schedule.
+`200` with the new game state.
+
+### `POST /api/games/{id}/start`
+
+Moves a `DRAFT` game to `ACTIVE`, starts the first segment, and marks the first
+shift `CURRENT`. `200` with the game state.
+
+### `POST /api/games/{id}/advance`
+
+Completes the current shift and promotes the next one. Completing the last shift
+of a segment completes the segment and starts the next; completing the last
+segment completes the game. `200` with the game state.
+
+### `POST /api/games/{id}/uncomplete`
+
+Reverses the most recently completed shift (and any segment/game completion it
+caused). `200` with the game state.
+
+### `POST /api/games/{id}/injury-sub`
+
+Splits the current shift 50/50, moves the injured player to the injured list,
+adds the replacement to the active roster, and regenerates only the current and
+future shifts.
+
+```json
+{
+  "shiftId": "<uuid>",
+  "playerOutId": "<uuid>",
+  "playerInId": "<uuid>"
+}
+```
+
+Constraints: the game must be `ACTIVE`; `shiftId` must be the current shift;
+`playerOutId` must be on court; `playerInId` must be an active, healthy bench
+player. `200` with the game state.
+
+### `PUT /api/games/{id}/roster`
+
+Replaces the active roster for a `DRAFT` or `ACTIVE` game. For draft games the
+whole schedule is regenerated. For active games only the current and future
+shifts are recalculated; completed shifts and prior playtime are preserved.
+
+```json
+{ "activePlayerIds": ["<uuid>", "<uuid>", "<uuid>", "<uuid>", "<uuid>"] }
+```
+
+`200` with the game state.
+
+## Operations
+
+### `POST /api/migrations/apply`
+
+Applies pending SQL migrations. Requires header `x-migrate-key` matching the
+`MIGRATE_KEY` app setting. Returns `200 {"applied":["001"]}` (or an empty list).
+The endpoint is only useful inside the VNet, where the SQL private endpoint is
+reachable; it returns `404` when `MIGRATE_KEY` is not configured. Routes under
+the Function host's built-in `admin/` prefix are rejected, hence this path.
+
+## Concurrency
+
+Writes are last-write-wins. Two users editing the same game will overwrite each
+other; refresh (`GET /api/bootstrap`) to see the current shared state. This is
+accepted for the unauthenticated v1 and is revisited with user accounts.

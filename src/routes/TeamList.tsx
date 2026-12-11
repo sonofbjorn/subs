@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Plus, Trash2 } from 'lucide-react'
-import { db } from '../db/schema'
-import { createTeam, renameTeam, deleteTeam } from '../db/repositories/teams'
+import type { Team } from '@subs/shared'
+import { createTeam, deleteTeam, errorMessage, updateTeam } from '../api/client'
+import { useBootstrap, useInvalidateBootstrap } from '../api/hooks'
 import BasketballIcon from '../components/BasketballIcon'
 import Button from '../components/ui/button'
 import Card from '../components/ui/card'
@@ -12,43 +12,77 @@ import Input from '../components/ui/input'
 
 export default function TeamList() {
   const navigate = useNavigate()
-  const teams = useLiveQuery(() => db.teams.toArray())
+  const { data, isLoading, error: loadError } = useBootstrap()
+  const invalidate = useInvalidateBootstrap()
 
   const [showCreate, setShowCreate] = useState(false)
   const [createName, setCreateName] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  const teams = data?.teams ?? []
 
   async function handleCreate() {
     if (!createName.trim()) return
-    await createTeam(createName.trim())
-    setCreateName('')
-    setShowCreate(false)
+    try {
+      await createTeam({ name: createName.trim() })
+      await invalidate()
+      setCreateName('')
+      setShowCreate(false)
+      setError('')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
   }
 
-  function startRename(team: { id: string; name: string }) {
+  function startRename(team: Team) {
     setEditingId(team.id)
     setEditName(team.name)
   }
 
   async function finishRename() {
     if (!editingId) return
-    if (editName.trim()) {
-      await renameTeam(editingId, editName.trim())
+    try {
+      if (editName.trim()) {
+        await updateTeam(editingId, { name: editName.trim() })
+        await invalidate()
+      }
+      setError('')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setEditingId(null)
     }
-    setEditingId(null)
   }
 
   async function handleDelete(id: string) {
-    await deleteTeam(id)
-    setDeleteTarget(null)
+    try {
+      await deleteTeam(id)
+      await invalidate()
+      setDeleteTarget(null)
+      setError('')
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
   }
 
-  if (teams === undefined) {
+  if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-slate-500">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <p className="text-slate-500">{errorMessage(loadError)}</p>
+        <Button variant="ghost" onClick={() => window.location.reload()} className="mt-2">
+          Retry
+        </Button>
       </div>
     )
   }
@@ -67,6 +101,8 @@ export default function TeamList() {
           </Button>
         )}
       </header>
+
+      {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
 
       {teams.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 py-20">
@@ -127,11 +163,11 @@ export default function TeamList() {
 
       <Dialog
         open={showCreate}
-        onClose={() => { setShowCreate(false); setCreateName('') }}
+        onClose={() => { setShowCreate(false); setCreateName(''); setError('') }}
         title="Create Team"
         actions={
           <>
-            <Button variant="secondary" onClick={() => { setShowCreate(false); setCreateName('') }}>Cancel</Button>
+            <Button variant="secondary" onClick={() => { setShowCreate(false); setCreateName(''); setError('') }}>Cancel</Button>
             <Button onClick={handleCreate} disabled={!createName.trim()}>Create</Button>
           </>
         }
@@ -141,10 +177,11 @@ export default function TeamList() {
           id="team-name"
           placeholder="e.g., Wildcats"
           value={createName}
-          onChange={e => setCreateName(e.target.value)}
+          onChange={e => { setCreateName(e.target.value); setError('') }}
           onKeyDown={e => { if (e.key === 'Enter') handleCreate() }}
           autoFocus
         />
+        {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
       </Dialog>
 
       <Dialog
