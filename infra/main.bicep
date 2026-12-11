@@ -116,6 +116,7 @@ module web './modules/staticwebapp.bicep' = {
     namePrefix: namePrefix
     environment: environment
     functionAppId: functions.outputs.appId
+    functionAppName: functions.outputs.appName
     tags: tags
   }
 }
