@@ -159,18 +159,39 @@ echo "APP_ID=$APP_ID"
 ### 4.3 Federated credential
 
 This tells Azure to accept GitHub's tokens for this repository's `$ENV`
-environment:
+environment.
+
+The subject format depends on when the repository was created. Repositories
+created after 2026-07-15 (or that opted in to immutable subject claims) include
+the owner and repository IDs:
+
+```bash
+OWNER_ID=$(gh api "repos/$REPO" --jq .owner.id)
+REPO_ID=$(gh api "repos/$REPO" --jq .id)
+SUBJECT="repo:${REPO%%/*}@${OWNER_ID}/${REPO##*/}@${REPO_ID}:environment:$ENV"
+```
+
+Older repositories that have not opted in use `repo:$REPO:environment:$ENV`
+instead.
 
 ```bash
 az ad app federated-credential create --id "$APP_ID" --parameters "{
   \"name\": \"github-env-$ENV\",
   \"issuer\": \"https://token.actions.githubusercontent.com\",
-  \"subject\": \"repo:$REPO:environment:$ENV\",
+  \"subject\": \"$SUBJECT\",
   \"audiences\": [\"api://AzureADTokenExchange\"]
 }"
 ```
 
-The subject must match exactly, including case: `repo:wooleverj/subs:environment:dev`.
+The subject must match the token exactly, including case. For this repository
+the `dev` subject is:
+
+```text
+repo:wooleverj@24531412/subs@1490753898:environment:dev
+```
+
+If authentication fails with `AADSTS700213`, compare the subject in the error
+message with the stored credential and update it to match.
 
 ### 4.4 Roles on the resource group
 
@@ -192,7 +213,7 @@ az role assignment create --assignee-object-id "$SP_ID" \
 
 ```bash
 az ad app federated-credential list --id "$APP_ID" --query "[].subject" -o tsv
-# repo:wooleverj/subs:environment:dev
+# repo:wooleverj@24531412/subs@1490753898:environment:dev
 
 az role assignment list --assignee "$SP_ID" --scope "$SCOPE" \
   --query "[].roleDefinitionName" -o tsv
@@ -316,7 +337,7 @@ fix a bad migration with a new, compensating migration. More detail is in
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `git push` hangs or `could not read Username` | No stored GitHub credential | Part 1 |
-| `AADSTS70021: No matching federated identity record found` | Federated subject doesn't match | Subject must be exactly `repo:wooleverj/subs:environment:<env>` (4.3) |
+| `AADSTS70021` / `AADSTS700213: No matching federated identity record found` | Federated subject doesn't match | Use the exact subject from the error. This repo uses the immutable form `repo:wooleverj@24531412/subs@1490753898:environment:<env>` (4.3) |
 | `AuthorizationFailed ... roleAssignments/write` | Pipeline can't create role assignments | Add the RBAC Administrator role (4.4) |
 | `MissingSubscriptionRegistration` | Resource provider not registered | Part 3 |
 | `LocationNotAvailableForResourceType` | Region lacks Static Web Apps or Flex Consumption | Recreate the resource group in a supported region (Part 3) |
