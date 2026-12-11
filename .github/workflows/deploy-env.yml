@@ -74,6 +74,11 @@ jobs:
           app-name: ${{ steps.infra.outputs.function-app-name }}
           package: api/deploy
           sku: flexconsumption
+          # Flex Consumption rejects SCM_DO_BUILD_DURING_DEPLOYMENT and
+          # ENABLE_ORYX_BUILD. The action temporarily sets both unless they are
+          # empty strings; dependencies are already installed in the workflow.
+          scm-do-build-during-deployment: ''
+          enable-oryx-build: ''
 
       - name: Apply migrations through the Function endpoint
         shell: bash

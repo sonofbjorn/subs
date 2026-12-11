@@ -90,6 +90,10 @@ jobs:
           app-name: ${{ steps.infra.outputs.function-app-name }}
           package: api/deploy
           sku: flexconsumption
+          # See deploy-env.yml: Flex Consumption rejects these settings, and
+          # the action temporarily sets them unless they are empty strings.
+          scm-do-build-during-deployment: ''
+          enable-oryx-build: ''
 
       - name: Fetch Static Web App deployment token
         id: swa-token
